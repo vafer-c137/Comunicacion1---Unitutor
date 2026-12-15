@@ -9,18 +9,33 @@ import java.util.List;
 
 public class IndividualTutoringRepository {
 
-    public static void cancelIndividual(int tutoringId, int idStudent){
-        String deleteSql = "DELETE FROM INSCRIPCIONES_TUTORIAS_INDIVIDUALES " +
-                "WHERE Estudiante_ID = " + idStudent + " AND TutoriaIndividual_ID = " + tutoringId;
-        String updateSql = "UPDATE TUTORIAS_INDIVIDUALES SET Estado = 1 WHERE TutoriaIndividual_ID = " + tutoringId;
+    public static boolean cancelIndividual(int tutoringId, int idStudent){
+        String deleteSql = "DELETE FROM INSCRIPCIONES_TUTORIAS_INDIVIDUALES WHERE Estudiante_ID = ? AND TutoriaIndividual_ID = ?";
+        String updateSql = "UPDATE TUTORIAS_INDIVIDUALES SET Estado = 1 WHERE TutoriaIndividual_ID = ?";
         System.out.println("Processing cancellation");
-        try (Connection conn = DatabaseConnection.connect();
-             Statement stmt = conn.createStatement()) {
-            stmt.executeUpdate(deleteSql);
-            stmt.executeUpdate(updateSql);
-            System.out.println("Tutoring " + tutoringId + " canceled and marked as available successfully.");
+        try (Connection conn = DatabaseConnection.connect()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement delete = conn.prepareStatement(deleteSql);
+                 PreparedStatement update = conn.prepareStatement(updateSql)) {
+                delete.setInt(1, idStudent);
+                delete.setInt(2, tutoringId);
+                if (delete.executeUpdate() == 0) {
+                    conn.rollback();
+                    System.out.println("The student is not enrolled in tutoring " + tutoringId + ".");
+                    return false;
+                }
+                update.setInt(1, tutoringId);
+                update.executeUpdate();
+                conn.commit();
+                System.out.println("Tutoring " + tutoringId + " canceled and marked as available successfully.");
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             System.out.println("Error in: " + e.getMessage());
+            return false;
         }
     }
 
@@ -54,7 +69,7 @@ public class IndividualTutoringRepository {
 
     public static List<IndividualTutoring> getAllAvailableTutorings(){
         List<IndividualTutoring> tutorings = new ArrayList<>();
-        String sql = "SELECT * FROM TUTORIAS_INDIVIDUALES WHERE Fecha >= NOW()";
+        String sql = "SELECT * FROM TUTORIAS_INDIVIDUALES WHERE Fecha >= NOW() ORDER BY Fecha";
         try (Connection conn = DatabaseConnection.connect();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
             try (ResultSet rs = pstmt.executeQuery()) {
@@ -77,19 +92,33 @@ public class IndividualTutoringRepository {
         return tutorings;
     }
 
-    public static void enrollTutoring(int idTutoring, int idStudent){
-        String sql = "INSERT INTO INSCRIPCIONES_TUTORIAS_INDIVIDUALES (TutoriaIndividual_ID, Estudiante_ID) VALUES (" + idTutoring + "," + idStudent + ")";
-        String updateSql = "UPDATE TUTORIAS_INDIVIDUALES SET Estado = 0 WHERE TutoriaIndividual_ID = " + idTutoring;
-        try (Connection conn = DatabaseConnection.connect();
-             Statement stmt = conn.createStatement()) {
-            stmt.executeUpdate(sql);
-            stmt.executeUpdate(updateSql);
-            System.out.println("Tutoring " + idTutoring + " successfully enroll.");
+    public static boolean enrollTutoring(int idTutoring, int idStudent){
+        String updateSql = "UPDATE TUTORIAS_INDIVIDUALES SET Estado = 0 WHERE TutoriaIndividual_ID = ? AND Estado = 1";
+        String insertSql = "INSERT INTO INSCRIPCIONES_TUTORIAS_INDIVIDUALES (TutoriaIndividual_ID, Estudiante_ID) VALUES (?, ?)";
+        try (Connection conn = DatabaseConnection.connect()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement update = conn.prepareStatement(updateSql);
+                 PreparedStatement insert = conn.prepareStatement(insertSql)) {
+                update.setInt(1, idTutoring);
+                if (update.executeUpdate() == 0) {
+                    conn.rollback();
+                    System.out.println("Tutoring " + idTutoring + " does not exist or is already taken.");
+                    return false;
+                }
+                insert.setInt(1, idTutoring);
+                insert.setInt(2, idStudent);
+                insert.executeUpdate();
+                conn.commit();
+                System.out.println("The student successfully enrolled in the tutoring program.");
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             System.out.println("Error in:: " + e.getMessage());
+            return false;
         }
-
-        System.out.println("The student successfully enrolled in the tutoring program.");
     }
 
     public static List<IndividualTutoring> searchIndividualTutorings(int subjectId) {

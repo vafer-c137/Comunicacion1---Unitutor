@@ -9,19 +9,33 @@ import java.util.List;
 
 public class GroupTutoringRepository {
 
-    public static void cancelGroupal(int tutoringId, int idStudent){
-        String deleteSql = "DELETE FROM INSCRIPCIONES_TUTORIAS_GRUPALES " +
-                "WHERE Estudiante_ID = " + idStudent + " AND TutoriaGrupal_ID = " + tutoringId;
-
-        String updateSql = "UPDATE TUTORIAS_GRUPALES SET Cupos = Cupos + 1 WHERE TutoriaGrupal_ID = " + tutoringId;
+    public static boolean cancelGroupal(int tutoringId, int idStudent){
+        String deleteSql = "DELETE FROM INSCRIPCIONES_TUTORIAS_GRUPALES WHERE Estudiante_ID = ? AND TutoriaGrupal_ID = ?";
+        String updateSql = "UPDATE TUTORIAS_GRUPALES SET Cupos = Cupos + 1 WHERE TutoriaGrupal_ID = ?";
         System.out.println("Processing cancellation");
-        try (Connection conn = DatabaseConnection.connect();
-             Statement stmt = conn.createStatement()) {
-            stmt.executeUpdate(deleteSql);
-            stmt.executeUpdate(updateSql);
-            System.out.println("Tutoring " + tutoringId + " successfully canceled and releasing space.");
+        try (Connection conn = DatabaseConnection.connect()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement delete = conn.prepareStatement(deleteSql);
+                 PreparedStatement update = conn.prepareStatement(updateSql)) {
+                delete.setInt(1, idStudent);
+                delete.setInt(2, tutoringId);
+                if (delete.executeUpdate() == 0) {
+                    conn.rollback();
+                    System.out.println("The student is not enrolled in tutoring " + tutoringId + ".");
+                    return false;
+                }
+                update.setInt(1, tutoringId);
+                update.executeUpdate();
+                conn.commit();
+                System.out.println("Tutoring " + tutoringId + " successfully canceled and releasing space.");
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
         } catch (SQLException e) {
             System.out.println("Error in:: " + e.getMessage());
+            return false;
         }
     }
 
@@ -58,7 +72,7 @@ public class GroupTutoringRepository {
 
     public static List<GroupTutoring> getAvalibleTutoring(int studentId){
         List<GroupTutoring> tutorings = new ArrayList<>();
-        String sql = "SELECT * FROM TUTORIAS_GRUPALES WHERE Cupos > 0 AND TutoriaGrupal_ID NOT IN (SELECT Estudiante_ID FROM INSCRIPCIONES_TUTORIAS_GRUPALES WHERE Estudiante_ID = ? ) AND Fecha >= NOW()";
+        String sql = "SELECT * FROM TUTORIAS_GRUPALES WHERE Cupos > 0 AND TutoriaGrupal_ID NOT IN (SELECT TutoriaGrupal_ID FROM INSCRIPCIONES_TUTORIAS_GRUPALES WHERE Estudiante_ID = ? ) AND Fecha >= NOW() ORDER BY Fecha";
         try (Connection conn = DatabaseConnection.connect();
              PreparedStatement pstmt = conn.prepareStatement(sql)){
             pstmt.setInt(1,studentId);
@@ -81,19 +95,33 @@ public class GroupTutoringRepository {
         return tutorings;
     }
 
-    public static void enrrollTutoring (int idTutoring, int idStudent){
-        String sql = "INSERT INTO INSCRIPCIONES_TUTORIAS_GRUPALES (TutoriaGrupal_ID, Estudiante_ID) VALUES (" + idTutoring + "," + idStudent + ")";
-        String updateSql = "UPDATE TUTORIAS_GRUPALES SET Cupos = Cupos - 1 WHERE TutoriaGrupal_ID = " + idTutoring;
-        try (Connection conn = DatabaseConnection.connect();
-             Statement stmt = conn.createStatement()) {
-            stmt.executeUpdate(sql);
-            stmt.executeUpdate(updateSql);
-            System.out.println("Tutoring " + idTutoring + " successfully enroll.");
-
-        }catch (SQLException e) {
+    public static boolean enrrollTutoring (int idTutoring, int idStudent){
+        String updateSql = "UPDATE TUTORIAS_GRUPALES SET Cupos = Cupos - 1 WHERE TutoriaGrupal_ID = ? AND Cupos > 0";
+        String insertSql = "INSERT INTO INSCRIPCIONES_TUTORIAS_GRUPALES (TutoriaGrupal_ID, Estudiante_ID) VALUES (?, ?)";
+        try (Connection conn = DatabaseConnection.connect()) {
+            conn.setAutoCommit(false);
+            try (PreparedStatement update = conn.prepareStatement(updateSql);
+                 PreparedStatement insert = conn.prepareStatement(insertSql)) {
+                update.setInt(1, idTutoring);
+                if (update.executeUpdate() == 0) {
+                    conn.rollback();
+                    System.out.println("Tutoring " + idTutoring + " does not exist or has no spots left.");
+                    return false;
+                }
+                insert.setInt(1, idTutoring);
+                insert.setInt(2, idStudent);
+                insert.executeUpdate();
+                conn.commit();
+                System.out.println("The student successfully enrolled in the tutoring program.");
+                return true;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            }
+        } catch (SQLException e) {
             System.out.println("Error in:: " + e.getMessage());
+            return false;
         }
-        System.out.println("The student successfully enrolled in the tutoring program.");
     }
 
     public static List<GroupTutoring> searchGroupalTutorings(int subjectId) {
